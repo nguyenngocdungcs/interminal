@@ -23,13 +23,15 @@
 
 ### B. Observer & Multi-Tab Model
 - All tools follow `noun_verb` naming: `tab_list`, `tab_create`, `tab_close`, `tab_rename`, `terminal_write`, `terminal_read`.
-- `terminal_write`: Dispatches input to the specific tab specified by required `tabId: number` (auto-appends `\n` by default).
+- `terminal_write`: Dispatches input to the specific tab specified by required `tabId: number` (auto-appends `\n` by default), then waits (up to `wait_ms`) and returns the output with `status` (`done`/`running`) and `exit_code`.
 - `terminal_read`: Returns paginated plain-text output with cursor tracking from the specific tab specified by required `tabId: number`.
 - `tab_list`, `tab_create`, `tab_close`, `tab_rename`: For inspecting, creating, closing, and renaming standalone terminal sessions keyed by 0-indexed integer IDs (`0`, `1`, `2`...).
 
 
 ### C. Persistent Shell Handling
 - Preserves shell state (environment variables, working directory, background processes) across tool calls.
+- **Shell integration (OSC 133):** zsh and bash start with a prompt hook (`src/backend/pty/shell-integration.ts`) that prints `ESC ]133;D;<exit code> BEL` before each prompt. zsh loads it through `ZDOTDIR`, bash through `--rcfile`; the user's own startup files are still loaded first. `TerminalHistory` reads the marker (`onCommandDone`) and does not store it.
+- `terminal_write` returns `done` on the first marker after the write. It also returns early (`running`) when output stops on an unfinished line for 500 ms (a prompt waiting for input). Other shells, ssh and REPLs print no marker: they return `running` and the agent checks the prompt.
 
 ---
 

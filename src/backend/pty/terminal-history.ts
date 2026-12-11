@@ -19,8 +19,11 @@ export const DEFAULT_SCREEN_ROWS = 24;
 // Escape sequences: OSC, CSI, character set designation, and single-char escapes (ESC 7, ESC =, ESC M, ...)
 const ANSI_REGEX = /\x1B(?:\][^\x07\x1B]*(?:\x07|\x1B\\)|\[[0-?]*[ -/]*[@-~]|[()*+][0-~]|[0-Z\\^-~])/g;
 
-// Same alternatives, anchored at a position, with the CSI parts captured.
-const ESCAPE_AT = /\x1B(?:\][^\x07\x1B]*(?:\x07|\x1B\\)|\[([0-?]*)[ -/]*([@-~])|[()*+][0-~]|([0-Z\\^-~]))/y;
+// Same alternatives, anchored at a position, with the OSC body and the CSI parts captured.
+const ESCAPE_AT = /\x1B(?:\]([^\x07\x1B]*)(?:\x07|\x1B\\)|\[([0-?]*)[ -/]*([@-~])|[()*+][0-~]|([0-Z\\^-~]))/y;
+
+// OSC 133;D[;exit code]: the shell integration hook prints it when a command has finished.
+const COMMAND_DONE_OSC = /^133;D(?:;(-?\d+))?/;
 
 // An escape sequence that was cut off at the end of a chunk.
 const INCOMPLETE_ESCAPE = /^\x1B(?:\][^\x07\x1B]*\x1B?|\[[0-?]*[ -/]*|[()*+])?$/;
@@ -119,6 +122,9 @@ export class TerminalHistory {
   private readonly maxChars: number;
   private readonly maxPageLimit: number;
 
+  /** Called once per OSC 133;D marker, after the chunk that holds it has been applied. */
+  public onCommandDone: ((exitCode: number | null) => void) | null = null;
+
   constructor(options?: {
     maxLines?: number;
     maxChars?: number;
@@ -152,6 +158,7 @@ export class TerminalHistory {
   public append(data: string): void {
     const text = this.pendingEscape + data;
     this.pendingEscape = '';
+    const doneCodes: (number | null)[] = [];
 
     let i = 0;
     while (i < text.length) {
@@ -161,10 +168,15 @@ export class TerminalHistory {
         ESCAPE_AT.lastIndex = i;
         const match = ESCAPE_AT.exec(text);
         if (match) {
-          if (match[2] !== undefined) {
-            this.handleCsi(match[1], match[2]);
+          if (match[1] !== undefined) {
+            const done = COMMAND_DONE_OSC.exec(match[1]);
+            if (done) {
+              doneCodes.push(done[1] !== undefined ? parseInt(done[1], 10) : null);
+            }
           } else if (match[3] !== undefined) {
-            this.handleEscape(match[3]);
+            this.handleCsi(match[2], match[3]);
+          } else if (match[4] !== undefined) {
+            this.handleEscape(match[4]);
           }
           i = ESCAPE_AT.lastIndex;
           continue;
@@ -201,6 +213,19 @@ export class TerminalHistory {
     }
 
     this.trimBuffer();
+    for (const code of doneCodes) {
+      this.onCommandDone?.(code);
+    }
+  }
+
+  /** True when the cursor is at the start of a line, e.g. after a newline. False after a prompt such as `Name? `. */
+  public isCursorAtLineStart(): boolean {
+    return this.col === 0;
+  }
+
+  /** Absolute index of the last logical line: the line a new command is echoed on. */
+  public getLastLineIndex(): number {
+    return Math.max(0, this.startLineIndex + this.getAllLines().length - 1);
   }
 
   public read(options: ReadTerminalOptions = {}): ReadTerminalResult {
