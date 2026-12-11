@@ -159,6 +159,81 @@ async function testTerminalHistoryDirect() {
   console.log('  -> TerminalHistory direct operations: PASS');
 }
 
+async function testInPlaceRedraw() {
+  console.log('[Test 8] In-place redraw with cursor movement (docker build style)');
+  const history = new TerminalHistory();
+  history.append('$ docker build .\r\n');
+
+  // BuildKit tty frames: move up over the previous block, go to column 0, rewrite every line.
+  let lineCount = 0;
+  for (const pct of ['  1', ' 10', ' 50', '100']) {
+    let frame = `\x1b[${lineCount + 1}A`;
+    if (lineCount === 0) frame += '\x1b[1B';
+    frame += '\x1b[0G\x1b[?25l';
+    frame += `[+] Building (1/2)\r\n => [1/2] FROM node:20  ${pct}%\r\n => [2/2] RUN npm ci    ${pct}%\r\n`;
+    lineCount = 2;
+    // Split each frame in the middle of an escape sequence to check chunk boundaries.
+    history.append(frame.slice(0, 2));
+    history.append(frame.slice(2));
+  }
+  history.append('$ ');
+
+  const res = history.read();
+  assert.equal(res.text, [
+    '$ docker build .',
+    '[+] Building (1/2)',
+    ' => [1/2] FROM node:20  100%',
+    ' => [2/2] RUN npm ci    100%',
+    '$',
+  ].join('\n'));
+  assert.equal(res.total_lines, 5);
+
+  // Erase in line (EL) and erase below (ED 0)
+  const h2 = new TerminalHistory();
+  h2.append('Progress: 99%\r\x1b[KDone\r\nline A\r\nline B\x1b[1A\x1b[1G\x1b[J');
+  assert.equal(h2.read().text, 'Done');
+
+  // Save / restore cursor (ESC 7 / ESC 8)
+  const h3 = new TerminalHistory();
+  h3.append('a\r\n\x1b7status 1\r\nb\r\n\x1b8\x1b[2Kstatus 2\x1b8');
+  assert.equal(h3.read().text, 'a\nstatus 2\nb');
+  console.log('  -> In-place redraw: PASS');
+}
+
+async function testLineWrap() {
+  console.log('[Test 9] Line wrap at the screen width (zsh long commands, PROMPT_SP)');
+  const prompt = 'user@host project % ';
+  const promptSp = '\x1b[7m%\x1b[27m' + ' '.repeat(79) + '\r \r\r\x1b[J';
+
+  // Output without a trailing newline: zsh marks it with % and the next prompt must not overwrite it.
+  const h1 = new TerminalHistory({ screenCols: 80 });
+  h1.append(`${prompt}echo -n abc\r\r\nabc${promptSp}${prompt}\x1b[K`);
+  assert.equal(h1.read().text, `${prompt}echo -n abc\nabc%\n${prompt.trimEnd()}`);
+
+  // A command typed past the right edge: zsh forces the wrap with " \r" and redraws the next row.
+  const h2 = new TerminalHistory({ screenCols: 80 });
+  const head = 'echo ' + 'x'.repeat(80 - prompt.length - 5);
+  h2.append(`${prompt}${head} \r\x1b[Kx\rxxxx; echo hi\r\r\n`);
+  assert.equal(h2.read().text, `${prompt}${head}\nxxxx; echo hi`);
+
+  // A long output line wraps on screen but is read as one logical line.
+  const h3 = new TerminalHistory({ screenCols: 80 });
+  h3.append('y'.repeat(200) + '\r\nnext\r\n');
+  assert.equal(h3.read().text, 'y'.repeat(200) + '\nnext');
+  assert.equal(h3.getTotalLines(), 2);
+
+  // Wide characters use two columns; tabs move to the next tab stop.
+  const h4 = new TerminalHistory({ screenCols: 10 });
+  h4.append('你好世界\tok\r\n你好世界你好\r\n');
+  assert.equal(h4.read().text, '你好世界 ok\n你好世界你好');
+
+  // ✨ is 2 columns for the shell (Unicode 9+), so zsh's " \r" wrap trick must start a new row.
+  const h5 = new TerminalHistory({ screenCols: 10 });
+  h5.append('abcdefgh✨ \r\x1b[Kz');
+  assert.equal(h5.read().text, 'abcdefgh✨\nz');
+  console.log('  -> Line wrap: PASS');
+}
+
 async function runAll() {
   console.log('--- Starting Terminal Observer Tests ---');
   await testWriteAndReadBasic();
@@ -168,6 +243,8 @@ async function runAll() {
   await testControlInterrupt();
   await testExactCursorIndex();
   await testTerminalHistoryDirect();
+  await testInPlaceRedraw();
+  await testLineWrap();
   console.log('\n--- All Terminal Observer Tests Passed! ---');
   process.exit(0);
 }

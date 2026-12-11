@@ -27,17 +27,24 @@ description: Guidelines for operating the Interminal interactive terminal compan
 ### 3. Reading Output (Always Use Cursor)
 - **Always provide `cursor`:** Always pass the `cursor` index returned by the previous `terminal_read` call (e.g., `{"tabId": 0, "cursor": 42}`).
 - **Avoid context bloat:** Reading without a cursor returns the entire terminal buffer history for that tab, which wastes context window tokens.
+- **Read in chunks:** When `has_more: true` in the read result, keep reading with an incremented cursor until `has_more: false`. Do not assume the first read captured everything.
+- **Detecting command completion:** You can know whether a command is finished running by checking the end of the `terminal_read` response. When the shell prompt reappears at the end (e.g., `"username@macbook % "`, `user@host:~$ `, or ending with `% ` / `$ `), execution is completed. If the shell prompt has not returned yet, simply read again until the prompt appears.
 
 ### 4. SSH Workflow (Remote Commands)
-- **Pattern**: `terminal_write(tabId, "ssh host command")` → wait 3-5s → `terminal_read(tabId, cursor=N)`.
-- Commands must be self-contained (no interactive prompts): use `&&` chains, quoted strings, and avoid sudo or password-independent flags. Non-interactive SSH keys make this work; if the server asks for a password, stop and notify the user.
-- **Batched output**: The SSH session returns all stdout at once. Read once with a generous wait; if the prompt isn't back yet, wait another 3s and re-read with the same cursor. Don't send more commands until the prompt confirms completion.
+- **Pattern**: `terminal_write(tabId, "ssh host")` to connect, then read to confirm the prompt is back before sending further commands.
+- **Self-contained commands**: Once connected, run commands via `terminal_write(tabId, "command")` on the remote server. Use `&&` chains for multi-step; avoid interactive prompts (sudo, menus, password-dependent flags). Non-interactive SSH keys make this work; if the server asks for a password, stop and notify the user.
+- **Prompt confirmation**: After sending commands, inspect `terminal_read` output. Confirm the shell prompt has returned at the end before sending the next command. Do not send more commands until the prompt confirms completion.
+- **Reading long output**: Commands that produce a lot of output (e.g., `cat` large files, `docker logs`, long listings) may span several buffer pages. Read in chunks by following `cursor` from each read until `has_more: false`.
 - **Commands needing interaction** (sudo, menu selections, input loops): use `terminal_write` with `auto_enter: false` and send each line separately, reading between writes.
 
 ### 5. Handling Long-Running Tasks
-- **Wait before re-reading:** For commands that take time to execute, sleep for a few seconds before calling `terminal_read` again with the latest `cursor`.
-- **Silent / Background tasks:** If no new output appears, do **not** write additional commands. Wait a few seconds and re-read.
-- **Still no progress:** If there are still no signs of completion, stop, notify the user to inspect the state, and await their confirmation before taking any further action.
+- **Check completion via prompt:** Check `terminal_read` with the latest `cursor` to see if the shell prompt (e.g., `"username@macbook % "`, `$ `) has reappeared at the end of the output.
+- **Progress output that redraws in place** (`docker build`, `npm install`, `pip`, progress bars, spinners): `terminal_read` returns the latest state as the screen shows it, not every frame. The returned `cursor` is the last line, so a read from it shows only that line and new lines. Lines above it that were redrawn (e.g. `[+] Building 9.0s (3/6)`, the % of earlier steps) are not shown again. To check progress:
+  1. Before you run the command, call `terminal_read` and keep its `cursor` as the start cursor.
+  2. While the command runs, read from the start cursor each time. You get the full progress block in its latest state, with no duplicates.
+  3. When the prompt is back, continue with the `cursor` from the last read as usual.
+- **Silent / Background tasks:** If no new output appears and the prompt has not returned yet, do not send additional commands. Re-read with `terminal_read` until the prompt or new output arrives.
+- **Still no progress:** If there are still no signs of completion after multiple reads, stop, notify the user to inspect the state, and let them provide confirmation before taking any further action.
 
 ### 6. Sensitive & Destructive Commands
 - **Ask for confirmation first:** Before executing any destructive, irreversible, or high-impact commands (e.g., `rm -rf`, `sudo`, `git push --force`, `git reset --hard`, modifying system configurations, killing arbitrary processes, dropping databases), **always ask the user for explicit permission** before sending the command with `terminal_write`.

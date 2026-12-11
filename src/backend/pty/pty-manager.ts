@@ -29,6 +29,7 @@ export class PtyManager extends EventEmitter {
   constructor(history?: TerminalHistory) {
     super();
     this.history = history ?? new TerminalHistory();
+    this.history.setScreenSize(this.cols, this.rows);
   }
 
   public getHistory(): TerminalHistory {
@@ -113,6 +114,7 @@ export class PtyManager extends EventEmitter {
   public resize(cols: number, rows: number): void {
     this.cols = Math.max(10, cols);
     this.rows = Math.max(5, rows);
+    this.history.setScreenSize(this.cols, this.rows);
     if (this.ptyProcess) {
       try {
         this.ptyProcess.resize(this.cols, this.rows);
