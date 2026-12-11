@@ -122,7 +122,7 @@ Then visit **[http://localhost:3010](http://localhost:3010)**.
 | **`tab_create`** | Creates a new standalone terminal tab with optional `title`. Returns `{ tab: { id, title } }`. |
 | **`tab_close`** | Closes a terminal tab by its required numeric `tabId`. |
 | **`tab_rename`** | Renames a terminal tab given its required numeric `tabId` and `title`. |
-| **`terminal_write`** | Writes commands, prompt responses, keystrokes, or control codes (`\x03` for Ctrl+C) to `tabId` (required integer). Defaults to `auto_enter: true`. |
+| **`terminal_write`** | Writes commands, prompt responses, keystrokes, or control codes (`\x03` for Ctrl+C) to `tabId` (required integer). Defaults to `auto_enter: true`. Waits up to `wait_ms` and returns the output with `status` (`done`/`running`) and `exit_code`. |
 | **`terminal_read`** | Reads clean plain-text output from `tabId` (required integer) using cursor pagination (capped at 500 lines per call). |
 
 ### Running Commands & Reading Output

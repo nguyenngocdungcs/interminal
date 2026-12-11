@@ -96,22 +96,24 @@ export class TerminalMcpServer {
 
     this.server.tool(
       'terminal_write',
-      'Write commands, interactive input, or control characters (e.g. \\x03 for Ctrl+C) to a specific terminal tab.',
+      'Write commands, interactive input, or control characters (e.g. \\x03 for Ctrl+C) to a specific terminal tab, '
+        + 'then wait and return the output. Returns early when the command finishes (status "done" with exit_code) '
+        + 'or when output stops on an unfinished line for 0.5s, e.g. a prompt waiting for input (status "running"). '
+        + 'If status is "running", continue with terminal_read from the returned cursor.',
       {
         tabId: z.number().int().nonnegative().describe('0-indexed integer ID of target terminal tab.'),
         input: z.string().describe('The command string, keystrokes, or control characters to write to the tab.'),
         auto_enter: z.boolean().optional().default(true).describe('Automatically append newline (\\n) if not already present. Defaults to true. Set to false for single keystrokes or control sequences.'),
+        wait_ms: z.number().int().min(0).max(60000).optional().describe('Maximum time to wait for the command to finish, in ms. Default: 3000 (500 when auto_enter is false). Use 0 to return at once.'),
       },
-      async ({ tabId, input, auto_enter }) => {
+      async ({ tabId, input, auto_enter, wait_ms }) => {
         try {
           const session = this.tabManager.getTab(tabId);
           if (!session) {
             return this.errorResponse(new Error(`Tab not found: ${tabId}`));
           }
-          session.ptyManager.writeToTerminal(input, auto_enter);
-          return this.jsonResponse({
-            success: true,
-          });
+          const result = await session.ptyManager.writeAndWait(input, auto_enter, wait_ms ?? (auto_enter ? 3000 : 500));
+          return this.jsonResponse(result);
         } catch (error) {
           return this.errorResponse(error);
         }

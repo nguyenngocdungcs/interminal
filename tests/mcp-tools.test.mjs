@@ -61,6 +61,11 @@ const writeEcho = await client.callTool({
   arguments: { tabId: 0, input: 'echo "MCP_OBSERVER_ECHO"' },
 });
 assert.equal(writeEcho.isError, undefined);
+const writeEchoResult = jsonResult(writeEcho);
+assert.equal(writeEchoResult.status, 'done');
+assert.equal(writeEchoResult.exit_code, 0);
+assert.ok(writeEchoResult.text.includes('MCP_OBSERVER_ECHO'), writeEchoResult.text);
+assert.equal(typeof writeEchoResult.cursor, 'number');
 const echoResult = await pollUntil(
   client,
   0,
